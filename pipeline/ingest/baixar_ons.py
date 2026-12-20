@@ -21,6 +21,7 @@ import argparse
 import csv
 import re
 import sys
+import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -40,6 +41,11 @@ CONJUNTOS = {
     "modalidade_usina": False,                 # modalidade de operação (Tipo I, II-B, II-C, III...)
     "usina_conjunto": False,                   # relacionamento usina <-> conjunto
     "capacidade-geracao": False,               # capacidade instalada por unidade geradora
+}
+
+# Baixados só quando pedidos com --conjunto (não entram na carga padrão)
+CONJUNTOS_OPCIONAIS = {
+    "restricao_coff_fotovoltaica_tm": True,    # cortes de usinas solares, usado só na conferência
 }
 
 PADRAO_MENSAL = re.compile(r"_(\d{4})_(\d{2})\.(parquet|csv)$", re.IGNORECASE)
@@ -100,16 +106,30 @@ def escolher_arquivos(conjunto: str, mensal: bool, objetos: list[Objeto]) -> lis
     return escolhidos
 
 
-def baixar(obj: Objeto, destino: Path) -> bool:
-    """Baixa um objeto. Devolve True se baixou, False se já estava atualizado."""
+def baixar(obj: Objeto, destino: Path, tentativas: int = 4) -> bool:
+    """Baixa um objeto. Devolve True se baixou, False se já estava atualizado.
+
+    Falhas de rede (timeout, conexão interrompida) são repetidas com espera crescente.
+    """
     if destino.exists() and destino.stat().st_size == obj.tamanho:
         return False
     destino.parent.mkdir(parents=True, exist_ok=True)
     temporario = destino.with_suffix(destino.suffix + ".part")
     url = f"{BUCKET_URL}/{urllib.parse.quote(obj.chave)}"
-    with urllib.request.urlopen(url, timeout=300) as resp, open(temporario, "wb") as f:
-        while bloco := resp.read(1 << 20):
-            f.write(bloco)
+    for tentativa in range(1, tentativas + 1):
+        try:
+            with urllib.request.urlopen(url, timeout=120) as resp, open(temporario, "wb") as f:
+                while bloco := resp.read(1 << 20):
+                    f.write(bloco)
+            if temporario.stat().st_size != obj.tamanho:
+                raise OSError(f"tamanho baixado {temporario.stat().st_size} diferente do esperado {obj.tamanho}")
+            break
+        except OSError as erro:  # inclui TimeoutError e URLError
+            if tentativa == tentativas:
+                raise
+            espera = 5 * 2 ** (tentativa - 1)
+            print(f"  falhou ({erro}); nova tentativa em {espera}s", file=sys.stderr)
+            time.sleep(espera)
     temporario.replace(destino)
     return True
 
@@ -117,12 +137,19 @@ def baixar(obj: Objeto, destino: Path) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dry-run", action="store_true", help="só lista o que seria baixado")
-    parser.add_argument("--conjunto", choices=sorted(CONJUNTOS), action="append", help="baixa só este conjunto (pode repetir)")
+    parser.add_argument(
+        "--conjunto",
+        choices=sorted(CONJUNTOS | CONJUNTOS_OPCIONAIS),
+        action="append",
+        help="baixa só este conjunto (pode repetir); os opcionais só são baixados assim",
+    )
     args = parser.parse_args()
 
     linhas_manifesto = []
-    for conjunto, mensal in CONJUNTOS.items():
+    for conjunto, mensal in (CONJUNTOS | CONJUNTOS_OPCIONAIS).items():
         if args.conjunto and conjunto not in args.conjunto:
+            continue
+        if not args.conjunto and conjunto in CONJUNTOS_OPCIONAIS:
             continue
         objetos = listar(f"dataset/{conjunto}/")
         escolhidos = escolher_arquivos(conjunto, mensal, objetos)
@@ -140,7 +167,14 @@ def main() -> int:
 
     if not args.dry_run and linhas_manifesto:
         DESTINO.mkdir(parents=True, exist_ok=True)
-        with open(DESTINO / "manifesto.csv", "w", newline="", encoding="utf-8") as f:
+        # Mantém no manifesto os conjuntos que não foram baixados nesta execução
+        arquivo_manifesto = DESTINO / "manifesto.csv"
+        baixados = {linha[0] for linha in linhas_manifesto}
+        if arquivo_manifesto.exists():
+            with open(arquivo_manifesto, newline="", encoding="utf-8") as f:
+                anteriores = [linha for linha in list(csv.reader(f))[1:] if linha and linha[0] not in baixados]
+            linhas_manifesto = anteriores + linhas_manifesto
+        with open(arquivo_manifesto, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(["conjunto", "competencia", "arquivo", "formato", "bytes", "modificado_no_bucket"])
             w.writerows(linhas_manifesto)
