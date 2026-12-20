@@ -1,0 +1,6 @@
+cod_motivo,nome_motivo,descricao,fl_corte,fl_ressarcivel,fl_ressarcivel_cenario_ampliado,ordem
+REL,Confiabilidade elétrica,"Limitação por indisponibilidade ou limite da rede de transmissão (externa à usina)",true,true,true,1
+CNF,Confiabilidade energética,"Limitação para atender a requisitos de confiabilidade do sistema, como controle de frequência e reserva",true,false,true,2
+ENE,Razão energética,"Excesso de oferta: a carga não absorve toda a geração disponível",true,false,false,3
+PAR,Atendimento a requisitos do acesso,"Limitação prevista no parecer de acesso da usina",true,false,false,4
+SEM,Sem corte,"Hora sem limitação de geração registrada pelo ONS",false,false,false,5

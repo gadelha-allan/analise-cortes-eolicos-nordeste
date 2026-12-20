@@ -13,3 +13,9 @@ __pycache__/
 
 # Sistema
 .DS_Store
+
+# dbt
+pipeline/dbt/target/
+pipeline/dbt/dbt_packages/
+pipeline/dbt/logs/
+pipeline/dbt/.user.yml

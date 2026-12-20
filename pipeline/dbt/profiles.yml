@@ -1,0 +1,15 @@
+# Autenticação pelas credenciais padrão do Google (Application Default Credentials):
+# no GitHub Actions vêm da conta de serviço; localmente, de `gcloud auth application-default login`.
+cortes_eolicos:
+  target: prod
+  outputs:
+    prod:
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('GCP_PROJECT_ID') }}"
+      dataset: "{{ env_var('BQ_DATASET', 'cortes') }}"
+      location: "{{ env_var('BQ_LOCATION', 'US') }}"
+      threads: 4
+      priority: interactive
+      job_execution_timeout_seconds: 900
+      job_retries: 1

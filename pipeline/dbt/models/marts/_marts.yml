@@ -1,0 +1,105 @@
+version: 2
+
+models:
+  - name: fct_cortes_horario
+    description: >
+      Fato do modelo estrela. Grão: usina (ou conjunto) × hora × motivo. Energia em MWh.
+      Clustering por estado e usina; sem particionamento (sandbox do BigQuery).
+    columns:
+      - name: id_fato
+        description: Chave do grão (id_usina | yyyymmddhh | cod_motivo). Único = grão único.
+        data_tests: [unique, not_null]
+      - name: id_usina
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_usina')
+                field: id_usina
+      - name: id_tempo
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_tempo')
+                field: id_tempo
+      - name: cod_motivo
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["REL", "CNF", "ENE", "PAR", "SEM"]
+          - relationships:
+              arguments:
+                to: ref('dim_motivo')
+                field: cod_motivo
+      - name: qtd_meias_horas
+        description: Meias horas somadas na linha (1 ou 2).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2]
+                quote: false
+      - name: energia_cortada_mwh
+        description: Geração não realizada apurada (GNRa), em MWh.
+        data_tests: [not_null, nao_negativo]
+      - name: energia_cortada_efetiva_mwh
+        description: Energia cortada só quando a usina ficou presa no limite (critério dos números publicados).
+        data_tests: [not_null, nao_negativo]
+      - name: geracao_verificada_mwh
+        description: Geração verificada, negativos truncados em zero e outliers (acima de 1,2 × capacidade) excluídos.
+        data_tests: [not_null, nao_negativo]
+      - name: geracao_referencia_mwh
+        description: Geração de referência do ONS (quanto a usina geraria sem o corte), em MWh.
+        data_tests: [nao_negativo]
+      - name: geracao_possivel_mwh
+        description: Geração verificada + energia cortada. Denominador do % de corte.
+        data_tests: [not_null, nao_negativo]
+      - name: energia_cortada_rel_rateio_mwh
+        data_tests: [nao_negativo]
+      - name: energia_cortada_cnf_rateio_mwh
+        data_tests: [nao_negativo]
+      - name: energia_cortada_ene_rateio_mwh
+        data_tests: [nao_negativo]
+
+  - name: dim_usina
+    description: Usinas e conjuntos de usinas que aparecem na base de cortes.
+    columns:
+      - name: id_usina
+        data_tests: [unique, not_null]
+      - name: id_estado
+        data_tests: [not_null]
+      - name: tipo_id
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["Conjunto de usinas", "Usina"]
+      - name: capacidade_mw
+        description: Capacidade instalada em operação comercial. Somar só sobre ids com fl_ativa.
+        data_tests:
+          - nao_negativo
+          - not_null:
+              config:
+                severity: warn
+
+  - name: dim_tempo
+    description: Calendário horário com feriados nacionais, estação e safra dos ventos.
+    columns:
+      - name: id_tempo
+        data_tests: [unique, not_null]
+      - name: estacao
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["Seca", "Chuvosa"]
+
+  - name: dim_motivo
+    description: Razões de corte do ONS com a classificação de ressarcimento.
+    columns:
+      - name: cod_motivo
+        data_tests:
+          - unique
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["REL", "CNF", "ENE", "PAR", "SEM"]

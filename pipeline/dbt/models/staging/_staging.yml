@@ -1,0 +1,41 @@
+version: 2
+
+models:
+  - name: stg_ons__coff_eolica
+    description: Uma linha por usina (ou conjunto) e meia hora. Valores em MWh (MWmed × 0,5).
+    columns:
+      - name: id_meia_hora
+        data_tests: [unique, not_null]
+      - name: id_usina
+        data_tests: [not_null]
+      - name: data_hora_meia_hora
+        data_tests: [not_null]
+      - name: cod_motivo
+        description: Razão do corte (REL, CNF, ENE, PAR) ou SEM quando não houve limitação.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["REL", "CNF", "ENE", "PAR", "SEM"]
+      - name: energia_cortada_mwh
+        description: Geração não realizada apurada (GNRa) × 0,5, só em meias horas com corte.
+        data_tests: [not_null, nao_negativo]
+      - name: energia_cortada_efetiva_mwh
+        description: GNRa só quando a geração ficou a até 5% (ou 5 MW) do limite, critério dos números publicados.
+        data_tests: [not_null, nao_negativo]
+
+  - name: stg_ons__usina_conjunto
+    description: Composição dos conjuntos de usinas eólicas (só UEE), com vigência.
+    columns:
+      - name: id_conjunto
+        data_tests: [not_null]
+      - name: ceg
+        data_tests: [not_null]
+
+  - name: stg_ons__capacidade_usina
+    description: Capacidade em operação comercial por usina (CEG).
+    columns:
+      - name: ceg
+        data_tests: [unique, not_null]
+      - name: capacidade_mw
+        data_tests: [nao_negativo]

@@ -1,0 +1,10 @@
+version: 2
+
+seeds:
+  - name: motivos
+    description: Razões de corte do ONS. fl_ressarcivel segue a regra atual da ANEEL; o cenário ampliado inclui CNF.
+  - name: feriados_nacionais
+    description: Feriados nacionais e pontos facultativos nacionais de 2021 a 2027 (Páscoa calculada pelo algoritmo de Meeus).
+    columns:
+      - name: data
+        data_tests: [unique, not_null]

@@ -1,0 +1,13 @@
+version: 2
+
+sources:
+  - name: raw_ons
+    description: Dados abertos do ONS (CC-BY 4.0), carregados sem transformação por pipeline/ingest/carregar_bigquery.py.
+    schema: "{{ env_var('BQ_DATASET_RAW', 'raw_ons') }}"
+    tables:
+      - name: coff_eolica
+        description: Restrição de operação por constrained-off de usinas eólicas (restricao_coff_eolica_tm). Uma linha por usina ou conjunto e meia hora; valores em MWmed.
+      - name: usina_conjunto
+        description: Relação entre conjuntos de usinas e as usinas que os compõem, com início e fim do relacionamento.
+      - name: capacidade_geracao
+        description: Capacidade instalada por unidade geradora, ligada à usina pelo CEG.

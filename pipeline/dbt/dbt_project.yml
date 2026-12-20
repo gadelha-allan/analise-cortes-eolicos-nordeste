@@ -1,0 +1,38 @@
+name: cortes_eolicos
+version: "1.0.0"
+profile: cortes_eolicos
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+analysis-paths: ["analyses"]
+clean-targets: ["target", "dbt_packages", "logs"]
+
+# Regras do sandbox gratuito do BigQuery:
+# - tudo é tabela recriada a cada execução (sem incremental, que exigiria MERGE);
+# - sem particionamento por data (partições expiram em 60 dias no sandbox);
+# - o fato usa clustering por estado e usina (config no próprio modelo).
+models:
+  cortes_eolicos:
+    +materialized: table
+    staging:
+      +schema: staging
+    marts:
+      +schema: null
+
+seeds:
+  cortes_eolicos:
+    +schema: staging
+    motivos:
+      +column_types:
+        cod_motivo: string
+        fl_corte: bool
+        fl_ressarcivel: bool
+        fl_ressarcivel_cenario_ampliado: bool
+        ordem: int64
+    feriados_nacionais:
+      +column_types:
+        data: date
+        nome_feriado: string
+        tipo_feriado: string
