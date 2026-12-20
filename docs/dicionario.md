@@ -141,6 +141,10 @@ O dicionário publicado pelo ONS para este conjunto **descreve as colunas do out
 | Q23 | **Vento inválido.** | `flg_dadoventoinvalido = 1` em 15,0 mi linhas (17,8%); 380 linhas com vento acima de 40 m/s. | Análises de vento sem filtro ficariam erradas. | Usar o vento só com os dois flags iguais a 0. |
 | Q24 | **Fuso horário não documentado.** | Ver seção 3. | Perfil horário (pergunta 3) poderia ficar deslocado. | Assumir horário de Brasília, com a evidência do perfil horário registrada no notebook. |
 | Q25 | **Formatos e schema ao longo do tempo.** | 63 meses, todos com Parquet hoje; nenhum mês com coluna faltando, coluna a mais ou tipo diferente, nos dois conjuntos. | Nenhum hoje. | Pipeline com fallback para CSV e união por nome de coluna; o notebook recompara o schema de cada mês a cada execução. |
+| Q26 | **Conjunto sem prefixo `CJU_` e CEG `-`.** | `BACLAX` e `BACLA2X` (Conj. Campo Largo e Campo Largo 2, BA) são conjuntos no cadastro `usina_conjunto`, mas o id não segue o padrão. Nos conjuntos, o CEG vem como `-`. | Pelo prefixo, os dois seriam tratados como usinas e ficariam sem capacidade. | Conjunto = id com prefixo `CJU_` **ou** que aparece como conjunto no cadastro. CEG `-` vira nulo no staging. |
+| Q27 | **Uma usina em vários conjuntos.** | 239 das 1.103 usinas eólicas do cadastro aparecem na última composição de mais de um conjunto (o conjunto antigo foi extinto e a usina passou para outro). | Somar a capacidade de todos os ids conta a mesma usina mais de uma vez. | `dim_usina.fl_ativa`: a capacidade total do parque só é somada sobre os ids ativos no fim da base (153 ids, 34,6 GW, o mesmo total do cadastro). |
+| Q28 | **Conjunto extinto sem composição.** | `CJU_CESER` (Conj. Serrote, CE) sai da base em mai/2022 e não está no cadastro `usina_conjunto`. | Fica sem capacidade, ano de entrada e modalidade. | Mantido na dimensão com capacidade nula; o teste `not_null` da capacidade é só aviso. Fica fora do cálculo de outliers. |
+| Q29 | **Geração acima da capacidade.** | Com a capacidade por id, 1.180 meias horas (0,01%) passam de 1,2 × a capacidade instalada. | Ver Q9. | `fct_cortes_horario.qtd_meias_horas_outlier`; a geração dessas meias horas sai da geração verificada e da possível. A bruta continua em `geracao_verificada_bruta_mwh`. |
 
 ## 7. Decisões que saem daqui
 
@@ -164,3 +168,90 @@ O dicionário publicado pelo ONS para este conjunto **descreve as colunas do out
 | 2026 | 12 (dez parcial) | 95,6 TWh | 23,8 TWh | 20,0% |
 
 Valores preliminares, antes dos tratamentos acima. Servem só para mostrar que os números têm ordem de grandeza plausível. As respostas às perguntas vêm na fase de análise.
+
+## 9. Modelo estrela
+
+Construído pelo dbt em `pipeline/dbt` sobre o BigQuery. Pensado para o Power BI: um fato e três dimensões,
+todas ligadas por chaves simples.
+
+```
+             dim_tempo (id_tempo)
+                    │
+dim_usina ── fct_cortes_horario ── dim_motivo
+(id_usina)                          (cod_motivo)
+```
+
+| Tabela | Grão | Linhas | Destaques |
+| --- | --- | --- | --- |
+| `fct_cortes_horario` | usina (ou conjunto) × hora × motivo | 7,04 mi | Energia cortada (GNRa e efetiva), geração verificada, de referência e possível, minutos de restrição, rateio por minutos. Clustering por `id_estado` e `id_usina`. |
+| `dim_usina` | id do ONS | 203 | Estado, região, `fl_nordeste`, tipo de id (usina ou conjunto), modalidade, capacidade (MW), quantidade de usinas, ano de entrada em operação, `fl_ativa`. |
+| `dim_tempo` | hora | 46.032 | Data, hora, mês, ano, trimestre, dia da semana, feriado nacional, dia útil, estação (seca/chuvosa), safra dos ventos, faixa horária, `fl_mes_completo`. |
+| `dim_motivo` | razão do corte | 5 | REL, CNF, ENE, PAR e SEM (sem corte), com `fl_ressarcivel` (só REL) e `fl_ressarcivel_cenario_ampliado` (REL e CNF). |
+
+**Por que o motivo faz parte do grão do fato.** A fonte é meia-horária e cada meia hora tem uma razão. Uma hora
+pode ter uma meia hora REL e outra CNF; somar as duas numa linha só obrigaria a escolher um motivo. Com o motivo
+no grão, nenhuma energia muda de classificação. 'SEM' marca as meias horas sem corte, que carregam a geração
+verificada (denominador do % de corte).
+
+**Colunas de medida do fato (MWh):**
+
+| Coluna | Definição |
+| --- | --- |
+| `energia_cortada_mwh` | GNRa × 0,5 nas meias horas com limite. Regra do ONS; é a medida principal. |
+| `energia_cortada_efetiva_mwh` | GNRa só quando a usina ficou presa no limite (≤ 5% ou 5 MW). Comparável com os levantamentos publicados até meados de 2025 (seção 10). |
+| `geracao_verificada_mwh` | Geração verificada, negativos truncados em zero e outliers (Q29) excluídos. |
+| `geracao_referencia_mwh` | Geração de referência do ONS (o que a usina geraria sem o corte). |
+| `geracao_possivel_mwh` | `geracao_verificada_mwh` + `energia_cortada_mwh`. Denominador do % de corte. |
+| `energia_cortada_{rel,cnf,ene}_rateio_mwh` | Sensibilidade de Q13: GNRa dividida pelos minutos de cada razão. |
+
+**Decisões e simplificações da modelagem:**
+
+- **Estação seca e chuvosa** segue o período hidrológico do SIN: chuvosa de novembro a abril, seca de maio a
+  outubro. É uma simplificação: o regime de chuvas varia dentro do Nordeste (o litoral leste chove de abril a julho).
+  A **safra dos ventos** (julho a novembro) tem flag própria, porque é ela que explica os picos de corte.
+- **Dia útil** exclui fins de semana, feriados nacionais e os pontos facultativos nacionais de Carnaval e
+  Corpus Christi. Feriados estaduais e municipais ficam de fora.
+- **Capacidade e ano de entrada** vêm do cadastro de capacidade (unidades em operação comercial), ligado pelo
+  CEG. Para conjuntos, soma a composição vigente ou a última composição registrada (Q26 a Q28). É uma foto de
+  hoje: a capacidade de anos anteriores não é reconstruída.
+- **Atributos da usina** (nome, estado, agente, ponto de conexão) são os do registro mais recente (Q19).
+
+## 10. Conferência com números publicados
+
+Detalhes e gráfico em [`analysis/notebooks/02_conferencia.ipynb`](../analysis/notebooks/02_conferencia.ipynb).
+Os números publicados somam eólicas e solares, então a conferência soma o conjunto solar do ONS
+(`restricao_coff_fotovoltaica_tm`) com a mesma regra.
+
+| Recorte | Publicado | Calculado: GNRa | Calculado: efetiva | Diferença (medida comparável) | Fonte |
+| --- | --- | --- | --- | --- | --- |
+| Brasil, out/2021 a set/2025 | 35,14 TWh | 41,86 TWh | 34,69 TWh | −1,3% | [ePowerBay](https://www.epowerbay.com/single-post/constrained-off-cortes-na-geracao-renovavel-batem-recorde-em-setembro-de-2025), [Arandanet](https://www.arandanet.com.br/revista/em/noticia/11749-Cortes-em-usinas-eolicas-e-solares-somam-35-milhoes-de-MWh.html) |
+| RN, out/2021 a set/2025 | 12,52 TWh | 14,41 TWh | 12,58 TWh | +0,5% | [Desenvolvimento em Perspectiva](https://desenvolvimentoemperspectiva.substack.com/p/uma-luz-para-o-ressarcimento-do-curtailment) |
+| BA, out/2021 a set/2025 | 10,38 TWh | 12,37 TWh | 9,79 TWh | −5,7% | idem |
+| Brasil, set/2025 | cerca de 4,6 TWh | 5,08 TWh | 4,39 TWh | −4,6% | [ePowerBay](https://www.epowerbay.com/single-post/constrained-off-cortes-na-geracao-renovavel-batem-recorde-em-setembro-de-2025) |
+| Brasil, ago/2025 | 4,1 TWh | 4,53 TWh | 3,88 TWh | −5,3% | [Diário do Nordeste](https://diariodonordeste.verdesmares.com.br/negocios/ceara-perde-energia-suficiente-para-abastecer-16-milhoes-de-casas-entenda-o-curtailment-1.3697888) |
+| Brasil, ago/2025 | 3,65 TWh | 4,53 TWh | 3,88 TWh | +6,4% | [Gerawatts](https://www.gerawatts.com.br/nivel-de-curtailment-sobe-36-em-agosto/) |
+| RN, 2026 até 23/nov | 12,09 TWh | 11,53 TWh | 10,45 TWh | −4,6% (GNRa) | BrazilGrid, via [Agora RN](https://agorarn.com.br/politica/prates-governo-lula-fontes-renovaveis/) |
+| BA, 2026 até 23/nov | 9,21 TWh | 9,04 TWh | 7,39 TWh | −1,9% (GNRa) | idem |
+
+**Explicação das diferenças:**
+
+1. **Critério de corte efetivo.** A GNRa de todas as meias horas com limite fica 19% acima do acumulado
+   publicado. Os levantamentos contam só as meias horas em que a usina ficou presa no limite (5% ou 5 MW); com
+   esse critério, o acumulado nacional fica a 1,3%.
+2. **Mudança na apuração do ONS a partir de ago/2025.** Segundo a ePowerBay, a Geração de Referência Final
+   passou a contar o corte mesmo fora do critério. Os números de 2026 confirmam: ficam perto da GNRa bruta
+   (−2% a −5%) e longe da efetiva. Agosto de 2025, mês da transição, tem fontes divergentes (3,65 e 4,1 TWh), e
+   o calculado fica entre as duas.
+3. **Revisões e safra dos dados.** O ONS revisa o passado, e as matérias usaram os dados disponíveis na época.
+4. **Sem explicação completa:** a Bahia no acumulado (−5,7%) e os números de 2026 da BrazilGrid, 2% a 5% acima
+   da GNRa. As metodologias não foram publicadas em detalhe.
+
+**Conclusão:** com a medida comparável de cada período, os totais ficam entre −5,7% e +6,4% dos números
+publicados, e o acumulado nacional, que é o número mais citado, fica a 1,3%. O fato guarda as duas medidas para
+que o dashboard deixe claro qual está em uso.
+
+**Conferência do BigQuery.** O teste `fct_reconcilia_com_staging` garante que o fato soma o staging. A consulta
+[`analysis/sql/conferencia_mensal.sql`](../analysis/sql/conferencia_mensal.sql) dá o total mensal eólico no
+BigQuery, que tem que bater com a última tabela do notebook (mesmos Parquet). Antes da primeira carga, os
+modelos foram executados localmente, traduzidos para DuckDB, e reproduziram os totais acima.
+
