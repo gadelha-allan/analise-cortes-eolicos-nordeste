@@ -1,0 +1,15 @@
+# Dados brutos e derivados (baixados pelo pipeline, não versionados)
+data/
+
+# Ambiente Python
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Banco local do DuckDB
+*.duckdb
+*.duckdb.wal
+
+# Sistema
+.DS_Store

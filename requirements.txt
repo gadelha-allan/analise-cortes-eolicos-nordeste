@@ -1,0 +1,7 @@
+duckdb>=1.1
+pandas>=2.2
+pyarrow>=17
+matplotlib>=3.9
+jupyter>=1.1
+nbconvert>=7.16
+ipykernel>=6.29
