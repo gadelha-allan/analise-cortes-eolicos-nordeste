@@ -1,0 +1,5 @@
+# Dependências do pipeline no GitHub Actions (ingestão + dbt)
+duckdb>=1.1
+pyarrow>=17
+dbt-core~=1.12.0
+dbt-bigquery~=1.12.0
